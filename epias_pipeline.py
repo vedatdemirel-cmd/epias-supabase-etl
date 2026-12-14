@@ -29,14 +29,26 @@ def get_date_range() -> tuple[datetime, datetime]:
     default_start = (now_ist - timedelta(days=1)).strftime("%Y-%m-%d")
     default_end = now_ist.strftime("%Y-%m-%d")
 
-    start_str = os.getenv("START_DATE", default_start)
-    end_str = os.getenv("END_DATE", default_end)
+    raw_start = (os.getenv("START_DATE") or "").strip()
+    raw_end = (os.getenv("END_DATE") or "").strip()
 
-    return (
-        datetime.strptime(start_str, "%Y-%m-%d"),
-        datetime.strptime(end_str, "%Y-%m-%d"),
-    )
+    start_str = raw_start or default_start
+    end_str = raw_end or (raw_start or default_end)
 
+    try:
+        start_date = datetime.strptime(start_str, "%Y-%m-%d")
+        end_date = datetime.strptime(end_str, "%Y-%m-%d")
+    except ValueError as exc:
+        raise ValueError(
+            f"Geçersiz tarih formatı (Beklenen YYYY-MM-DD): START_DATE='{start_str}', END_DATE='{end_str}'"
+        ) from exc
+
+    if start_date > end_date:
+        raise ValueError(
+            f"Başlangıç tarihi ({start_str}), bitiş tarihinden ({end_str}) büyük olamaz."
+        )
+
+    return start_date, end_date
 
 def get_epias_tgt(username: str, password: str, retries: int = 3) -> str | None:
     url = "https://giris.epias.com.tr/cas/v1/tickets"
