@@ -3,7 +3,7 @@ name: Daily EPIAS to Supabase ETL
 on:
   schedule:
     # 04:00 UTC = 07:00 Europe/Istanbul (UTC+3)
-    - cron: "0 4 * * *"
+    - cron: "17 5 * * *"
   workflow_dispatch:
     inputs:
       start_date:
