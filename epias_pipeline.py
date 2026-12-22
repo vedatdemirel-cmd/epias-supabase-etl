@@ -26,8 +26,8 @@ engine = create_engine(DB_URL, pool_pre_ping=True)
 
 def get_date_range() -> tuple[datetime, datetime]:
     now_ist = datetime.now(TZ_IST)
-    default_start = (now_ist - timedelta(days=2)).strftime("%Y-%m-%d")
-    default_end = now_ist.strftime("%Y-%m-%d")
+    default_start = (now_ist - timedelta(days=3)).strftime("%Y-%m-%d")
+    default_end = (now_ist - timedelta(days=1)).strftime("%Y-%m-%d")
 
     raw_start = (os.getenv("START_DATE") or "").strip()
     raw_end = (os.getenv("END_DATE") or "").strip()
@@ -80,20 +80,24 @@ def fetch_epias_raw(url: str, tgt: str, date_str: str):
         "startDate": f"{date_str}T00:00:00+03:00",
         "endDate": f"{date_str}T23:59:59+03:00",
     }
-    try:
-        res = requests.post(url, headers=headers, json=body, timeout=15)
-        if res.status_code == 200:
-            res_json = res.json()
-            if isinstance(res_json, dict):
-                return res_json.get("items", []) or res_json.get("body", {}).get("items", [])
-            if isinstance(res_json, list):
-                return res_json
-        else:
-            print(f"    ⚠️ HTTP {res.status_code} ({url.split('/')[-1]})")
-        return None
-    except Exception as e:
-        print(f"    ❌ İstek Hatası ({url.split('/')[-1]}): {e}")
-        return None
+    for attempt in range(1, retries + 1):
+        try:
+            res = requests.post(url, headers=headers, json=body, timeout=45)
+            if res.status_code == 200:
+                res_json = res.json()
+                if isinstance(res_json, dict):
+                    return res_json.get("items", []) or res_json.get("body", {}).get("items", [])
+                if isinstance(res_json, list):
+                    return res_json
+            elif res.status_code == 400:
+                print(f"    ⚠️ HTTP 400 ({url.split('/')[-1]}) - {res.text[:150]}")
+                return None
+            else:
+                print(f"    ⚠️ HTTP {res.status_code} ({url.split('/')[-1]}) [Deneme {attempt}/{retries}]")
+        except Exception as e:
+            print(f"    ❌ İstek Hatası ({url.split('/')[-1]}) [Deneme {attempt}/{retries}]: {e}")
+        time.sleep(3 * attempt)
+    return None
 
 
 def run_mcp_smp_pipeline(tgt: str, start_date: datetime, end_date: datetime) -> None:
@@ -187,25 +191,35 @@ def fetch_gip_day_all_pages(tgt: str, date_str: str) -> list:
             "endDate": f"{date_str}T23:59:59+03:00",
             "page": {"number": page_number, "size": page_size},
         }
-        try:
-            res = requests.post(URL_GIP_TRANSACTION_HISTORY, headers=headers, json=body, timeout=20)
-            if res.status_code == 200:
-                res_json = res.json()
-                items = res_json.get("items", [])
-                if not items:
-                    break
-                all_items.extend(items)
+          success = False
+        for attempt in range(1, retries + 1):
+            try:
+                res = requests.post(URL_GIP_TRANSACTION_HISTORY, headers=headers, json=body, timeout=45)
+                if res.status_code == 200:
+                    res_json = res.json()
+                    items = res_json.get("items", [])
+                    if not items:
+                        return all_items
+                    all_items.extend(items)
+                    success = True
 
-                total_records = res_json.get("page", {}).get("total", 0)
-                if len(items) < page_size or (total_records > 0 and len(all_items) >= total_records):
+                    total_records = res_json.get("page", {}).get("total", 0)
+                    if len(items) < page_size or (total_records > 0 and len(all_items) >= total_records):
+                        return all_items
+                    page_number += 1
+                    time.sleep(0.2)
                     break
-                page_number += 1
-                time.sleep(0.1)
-            else:
-                print(f"   ⚠️ GİP HTTP {res.status_code} (Sayfa {page_number})")
-                break
-        except Exception as e:
-            print(f"   ❌ GİP İstek Hatası: {e}")
+                elif res.status_code == 400:
+                    print(f"   ⚠️ GİP HTTP 400 (Sayfa {page_number}) - {res.text[:150]}")
+                    return all_items
+                else:
+                    print(f"   ⚠️ GİP HTTP {res.status_code} (Sayfa {page_number}) [Deneme {attempt}/{retries}]")
+            except Exception as e:
+                print(f"   ❌ GİP İstek Hatası (Sayfa {page_number}) [Deneme {attempt}/{retries}]: {e}")
+            time.sleep(3 * attempt)
+
+        if not success:
+            print(f"   ⚠️ GİP Sayfa {page_number} {retries} denemede alınamadı, döngü sonlandırıldı.")
             break
 
     return all_items
