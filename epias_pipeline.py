@@ -69,7 +69,7 @@ def get_epias_tgt(username: str, password: str, retries: int = 3) -> str | None:
     return None
 
 
-def fetch_epias_raw(url: str, tgt: str, date_str: str):
+def fetch_epias_raw(url: str, tgt: str, date_str: str, retries: int = 3):
     headers = {
         "TGT": tgt,
         "Authorization": f"Bearer {tgt}",
@@ -174,7 +174,7 @@ def run_mcp_smp_pipeline(tgt: str, start_date: datetime, end_date: datetime) -> 
     print("🎉 PTF / SMF Aktarımı Tamamlandı!\n")
 
 
-def fetch_gip_day_all_pages(tgt: str, date_str: str) -> list:
+def fetch_gip_day_all_pages(tgt: str, date_str: str, retries: int = 3) -> list:
     headers = {
         "TGT": tgt,
         "Authorization": f"Bearer {tgt}",
@@ -191,7 +191,7 @@ def fetch_gip_day_all_pages(tgt: str, date_str: str) -> list:
             "endDate": f"{date_str}T23:59:59+03:00",
             "page": {"number": page_number, "size": page_size},
         }
-          success = False
+        success = False
         for attempt in range(1, retries + 1):
             try:
                 res = requests.post(URL_GIP_TRANSACTION_HISTORY, headers=headers, json=body, timeout=45)
