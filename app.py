@@ -13,13 +13,13 @@ BUCKET_LOT_SIZE = 100.0
 
 TIME_ZONES = [
     (0, 3, "rgba(100, 116, 139, 0.11)", "00-03"),
-    (3, 6, "rgba(255, 255, 255, 0.0)", "03-06"),
+    (3, 6, "rgba(100, 116, 139, 0.04)", "03-06"),
     (6, 9, "rgba(14, 165, 233, 0.12)", "06-09"),
     (9, 12, "rgba(100, 116, 139, 0.11)", "09-12"),
-    (12, 15, "rgba(255, 255, 255, 0.0)", "12-15"),
+    (12, 15, "rgba(14, 165, 233, 0.04)", "12-15"),
     (15, 18, "rgba(14, 165, 233, 0.12)", "15-18"),
     (18, 21, "rgba(100, 116, 139, 0.11)", "18-21"),
-    (21, 24, "rgba(255, 255, 255, 0.0)", "21-24"),
+    (21, 24, "rgba(14, 165, 233, 0.04)", "21-24"),
 ]
 
 st.set_page_config(
@@ -61,9 +61,9 @@ def parse_hour_value(val, fallback_dt: pd.Timestamp) -> int:
     if s.isdigit():
         hour = int(s)
         return hour if 0 <= hour <= 23 else int(fallback_dt.hour)
-    m = re.match(r"^(\d{1,2})(?::\d{2})?", s)
-    if m:
-        hour = int(m.group(1))
+    match = re.match(r"^(\d{1,2})(?::\d{2})?", s)
+    if match:
+        hour = int(match.group(1))
         return hour if 0 <= hour <= 23 else int(fallback_dt.hour)
     return int(fallback_dt.hour)
 
@@ -80,6 +80,14 @@ def extract_contract_delivery_hour(contract_name: str, trades_df: pd.DataFrame) 
     return int(trades_df["date"].dt.hour.mode().iloc[0])
 
 
+def extract_contract_delivery_day_str(contract_name: str, fallback_dt: pd.Timestamp) -> str:
+    match = re.search(r"PH(\d{6})\d{2}$", contract_name.strip().upper())
+    if match:
+        ymd = match.group(1)
+        return f"20{ymd[0:2]}-{ymd[2:4]}-{ymd[4:6]}"
+    return fallback_dt.strftime("%Y-%m-%d")
+
+
 @st.cache_data(ttl=300)
 def load_contracts() -> pd.DataFrame:
     engine = get_engine()
@@ -91,14 +99,13 @@ def load_contracts() -> pd.DataFrame:
             COUNT(*) AS trade_count
         FROM gip_trade_history
         GROUP BY contract_name
-        ORDER BY last_trade_at DESC
+        ORDER BY contract_name DESC, last_trade_at DESC
         """
     )
     with engine.connect() as conn:
         df = pd.read_sql(query, conn)
     if not df.empty:
         df["last_trade_at"] = pd.to_datetime(df["last_trade_at"])
-        df["trade_day"] = df["last_trade_at"].dt.date
     return df
 
 
@@ -120,6 +127,7 @@ def load_gip_trades(contract_name: str) -> pd.DataFrame:
     df["date"] = pd.to_datetime(df["date"])
     df["price"] = pd.to_numeric(df["price"], errors="coerce")
     df["quantity"] = pd.to_numeric(df["quantity"], errors="coerce")
+    df = df[df["quantity"] > 0]
     return df.dropna(subset=["price", "quantity"]).reset_index(drop=True)
 
 
@@ -142,9 +150,9 @@ def load_hourly_ptf(day_str: str, contract_hour: int) -> tuple[float | None, str
         return float(row["ptf"]), target_dt
 
     start_dt = target_dt
-    end_dt = (datetime.strptime(start_dt, "%Y-%m-%d %H:%M:%S") + pd.Timedelta(hours=1)).strftime(
-        "%Y-%m-%d %H:%M:%S"
-    )
+    end_dt = (
+        datetime.strptime(start_dt, "%Y-%m-%d %H:%M:%S") + pd.Timedelta(hours=1)
+    ).strftime("%Y-%m-%d %H:%M:%S")
     fallback_query = text(
         """
         SELECT ptf
@@ -162,31 +170,84 @@ def load_hourly_ptf(day_str: str, contract_hour: int) -> tuple[float | None, str
 
 
 def build_volume_candles(trades_df: pd.DataFrame, lot_size: float = 100.0) -> pd.DataFrame:
-    df = trades_df.copy()
-    df["cum_qty"] = df["quantity"].cumsum()
-    df["candle_id"] = (df["cum_qty"] / lot_size).apply(lambda x: int(x) + 1)
-
     rows = []
-    for cid, grp in df.groupby("candle_id", sort=True):
-        start_dt = grp["date"].iloc[0]
-        end_dt = grp["date"].iloc[-1]
-        raw_hour = grp["hour"].iloc[0] if "hour" in grp.columns else None
-        hour_val = parse_hour_value(raw_hour, start_dt)
+    candle_id = 1
+    rem_needed = lot_size
+
+    buf_prices: list[float] = []
+    buf_vols: list[float] = []
+    buf_trades = 0
+    start_dt: pd.Timestamp | None = None
+    end_dt: pd.Timestamp | None = None
+    start_hour: int | None = None
+
+    has_hour = "hour" in trades_df.columns
+
+    for row in trades_df.itertuples():
+        price = float(row.price)
+        rem_trade = float(row.quantity)
+        dt_val = pd.Timestamp(row.date)
+        raw_hour = getattr(row, "hour", None) if has_hour else None
+        hour_val = parse_hour_value(raw_hour, dt_val)
+
+        while rem_trade > 1e-9:
+            if start_dt is None:
+                start_dt = dt_val
+                start_hour = hour_val
+
+            take = min(rem_needed, rem_trade)
+            buf_prices.append(price)
+            buf_vols.append(take)
+            buf_trades += 1
+            end_dt = dt_val
+
+            rem_trade -= take
+            rem_needed -= take
+
+            if rem_needed <= 1e-9:
+                zone = hour_to_zone_label(start_hour if start_hour is not None else dt_val.hour)
+                rows.append(
+                    {
+                        "candle_id": candle_id,
+                        "start_dt": start_dt,
+                        "end_dt": end_dt,
+                        "hour": start_hour,
+                        "zone": zone,
+                        "open": buf_prices[0],
+                        "high": max(buf_prices),
+                        "low": min(buf_prices),
+                        "close": buf_prices[-1],
+                        "volume": sum(buf_vols),
+                        "trades": buf_trades,
+                    }
+                )
+                candle_id += 1
+                rem_needed = lot_size
+                buf_prices = []
+                buf_vols = []
+                buf_trades = 0
+                start_dt = None
+                end_dt = None
+                start_hour = None
+
+    if buf_prices and start_dt is not None and end_dt is not None:
+        zone = hour_to_zone_label(start_hour if start_hour is not None else start_dt.hour)
         rows.append(
             {
-                "candle_id": cid,
+                "candle_id": candle_id,
                 "start_dt": start_dt,
                 "end_dt": end_dt,
-                "hour": hour_val,
-                "zone": hour_to_zone_label(hour_val),
-                "open": float(grp["price"].iloc[0]),
-                "high": float(grp["price"].max()),
-                "low": float(grp["price"].min()),
-                "close": float(grp["price"].iloc[-1]),
-                "volume": float(grp["quantity"].sum()),
-                "trades": len(grp),
+                "hour": start_hour,
+                "zone": zone,
+                "open": buf_prices[0],
+                "high": max(buf_prices),
+                "low": min(buf_prices),
+                "close": buf_prices[-1],
+                "volume": sum(buf_vols),
+                "trades": buf_trades,
             }
         )
+
     return pd.DataFrame(rows)
 
 
@@ -198,13 +259,19 @@ def main() -> None:
         st.warning("`gip_trade_history` tablosunda kontrat bulunamadı.")
         return
 
+    contract_meta = {
+        r.contract_name: int(r.trade_count) for r in contracts_df.itertuples()
+    }
+    contract_options = contracts_df["contract_name"].tolist()
+
     with st.sidebar:
         st.header("Kontrat Seçimi")
-        available_days = sorted(contracts_df["trade_day"].unique(), reverse=True)
-        selected_day = st.selectbox("İşlem Günü", options=available_days, index=0)
-
-        day_contracts = contracts_df[contracts_df["trade_day"] == selected_day]["contract_name"].tolist()
-        selected_contract = st.selectbox("Kontrat (Geçmiş Dahil)", options=day_contracts, index=0)
+        selected_contract = st.selectbox(
+            "Kontrat (Geçmiş Dahil)",
+            options=contract_options,
+            index=0,
+            format_func=lambda c: f"{c} ({contract_meta.get(c, 0)} işlem)",
+        )
 
         lot_size = st.number_input("Mum Hacmi (Lot)", min_value=10, max_value=2000, value=100, step=10)
 
@@ -221,7 +288,7 @@ def main() -> None:
 
         candles_df = build_volume_candles(trades_df, float(lot_size))
         contract_hour = extract_contract_delivery_hour(selected_contract, trades_df)
-        day_str = trades_df["date"].dt.strftime("%Y-%m-%d").mode().iloc[0]
+        day_str = extract_contract_delivery_day_str(selected_contract, trades_df["date"].iloc[-1])
         ptf_value, ptf_slot = load_hourly_ptf(day_str, contract_hour)
 
         c1, c2, c3, c4 = st.columns(4)
@@ -232,9 +299,9 @@ def main() -> None:
 
         hover_text = [
             f"Mum #{r.candle_id} | Saat Dilimi: {r.zone}<br>"
-            f"Aralık: {r.start_dt:%H:%M:%S} → {r.end_dt:%H:%M:%S}<br>"
+            f"Aralık: {r.start_dt:%d.%m %H:%M:%S} → {r.end_dt:%d.%m %H:%M:%S}<br>"
             f"Açılış: {r.open:.2f} | Yüksek: {r.high:.2f} | Düşük: {r.low:.2f} | Kapanış: {r.close:.2f}<br>"
-            f"Hacim: {r.volume:.0f} Lot ({r.trades} işlem)"
+            f"Hacim: {r.volume:.0f} Lot ({r.trades} parça)"
             for r in candles_df.itertuples()
         ]
 
@@ -249,7 +316,7 @@ def main() -> None:
             fig.add_vrect(
                 x0=block["candle_id"].iloc[0] - 0.5,
                 x1=block["candle_id"].iloc[-1] + 0.5,
-                fillcolor=zone_color_map.get(zone_label, "rgba(100,116,139,0.08)"),
+                fillcolor=zone_color_map.get(zone_label, "rgba(100,116,139,0.06)"),
                 line_width=0,
                 layer="below",
                 annotation_text=zone_label,
@@ -353,4 +420,5 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
 
