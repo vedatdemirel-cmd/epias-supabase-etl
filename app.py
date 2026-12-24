@@ -270,7 +270,7 @@ def main() -> None:
             "Kontrat (Geçmiş Dahil)",
             options=contract_options,
             index=0,
-            format_func=lambda c: f"{c} ({contract_meta.get(c, 0)} işlem)",
+            # format_func=lambda c: f"{c} ({contract_meta.get(c, 0)} işlem)",
         )
 
         lot_size = st.number_input("Mum Hacmi (Lot)", min_value=10, max_value=2000, value=100, step=10)
