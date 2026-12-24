@@ -12,14 +12,14 @@ TZ_IST = ZoneInfo("Europe/Istanbul")
 BUCKET_LOT_SIZE = 100.0
 
 TIME_ZONES = [
-    (0, 3, "rgba(148, 163, 184, 0.16)", "00-03"),
-    (3, 6, "rgba(255, 255, 255, 0.08)", "03-06"),
-    (6, 9, "rgba(59, 130, 246, 0.16)", "06-09"),
-    (9, 12, "rgba(148, 163, 184, 0.16)", "09-12"),
-    (12, 15, "rgba(255, 255, 255, 0.08)", "12-15"),
-    (15, 18, "rgba(59, 130, 246, 0.16)", "15-18"),
-    (18, 21, "rgba(148, 163, 184, 0.16)", "18-21"),
-    (21, 24, "rgba(255, 255, 255, 0.08)", "21-24"),
+    (0, 3, "rgba(100, 116, 139, 0.11)", "00-03"),
+    (3, 6, "rgba(255, 255, 255, 0.0)", "03-06"),
+    (6, 9, "rgba(14, 165, 233, 0.12)", "06-09"),
+    (9, 12, "rgba(100, 116, 139, 0.11)", "09-12"),
+    (12, 15, "rgba(255, 255, 255, 0.0)", "12-15"),
+    (15, 18, "rgba(14, 165, 233, 0.12)", "15-18"),
+    (18, 21, "rgba(100, 116, 139, 0.11)", "18-21"),
+    (21, 24, "rgba(255, 255, 255, 0.0)", "21-24"),
 ]
 
 st.set_page_config(
@@ -49,6 +49,25 @@ def hour_to_zone_label(hour: int) -> str:
     return "Diğer"
 
 
+def parse_hour_value(val, fallback_dt: pd.Timestamp) -> int:
+    if val is None or (isinstance(val, float) and pd.isna(val)):
+        return int(fallback_dt.hour)
+    if isinstance(val, (int, float)):
+        hour = int(val)
+        return hour if 0 <= hour <= 23 else int(fallback_dt.hour)
+    s = str(val).strip()
+    if not s:
+        return int(fallback_dt.hour)
+    if s.isdigit():
+        hour = int(s)
+        return hour if 0 <= hour <= 23 else int(fallback_dt.hour)
+    m = re.match(r"^(\d{1,2})(?::\d{2})?", s)
+    if m:
+        hour = int(m.group(1))
+        return hour if 0 <= hour <= 23 else int(fallback_dt.hour)
+    return int(fallback_dt.hour)
+
+
 def extract_contract_delivery_hour(contract_name: str, trades_df: pd.DataFrame) -> int:
     match = re.search(r"PH\d{6}(\d{2})$", contract_name.strip().upper())
     if match:
@@ -56,7 +75,8 @@ def extract_contract_delivery_hour(contract_name: str, trades_df: pd.DataFrame) 
         if 0 <= hour <= 23:
             return hour
     if "hour" in trades_df.columns and trades_df["hour"].notna().any():
-        return int(trades_df["hour"].mode().iloc[0])
+        parsed = trades_df["hour"].apply(lambda v: parse_hour_value(v, trades_df["date"].iloc[0]))
+        return int(parsed.mode().iloc[0])
     return int(trades_df["date"].dt.hour.mode().iloc[0])
 
 
@@ -139,21 +159,6 @@ def load_hourly_ptf(day_str: str, contract_hour: int) -> tuple[float | None, str
     if row and row["ptf"] is not None:
         return float(row["ptf"]), target_dt
     return None, target_dt
-    
-def parse_hour_value(val, fallback_dt: pd.Timestamp) -> int:
-    if val is None or (isinstance(val, float) and pd.isna(val)):
-        return int(fallback_dt.hour)
-    if isinstance(val, (int, float)):
-        return int(val)
-    s = str(val).strip()
-    if not s:
-        return int(fallback_dt.hour)
-    if s.isdigit():
-        return int(s)
-    m = re.match(r"^(\d{1,2})(?::\d{2})?", s)
-    if m:
-        return int(m.group(1))
-    return int(fallback_dt.hour)
 
 
 def build_volume_candles(trades_df: pd.DataFrame, lot_size: float = 100.0) -> pd.DataFrame:
@@ -244,13 +249,13 @@ def main() -> None:
             fig.add_vrect(
                 x0=block["candle_id"].iloc[0] - 0.5,
                 x1=block["candle_id"].iloc[-1] + 0.5,
-                fillcolor=zone_color_map.get(zone_label, "rgba(148,163,184,0.1)"),
+                fillcolor=zone_color_map.get(zone_label, "rgba(100,116,139,0.08)"),
                 line_width=0,
                 layer="below",
                 annotation_text=zone_label,
                 annotation_position="top left",
                 annotation_font_size=10,
-                annotation_font_color="#cbd5e1",
+                annotation_font_color="#475569",
             )
 
         fig.add_trace(
@@ -263,10 +268,10 @@ def main() -> None:
                 name=f"{selected_contract} ({int(lot_size)} Lot)",
                 text=hover_text,
                 hoverinfo="text",
-                increasing_line_color="#16a34a",
-                increasing_fillcolor="#22c55e",
-                decreasing_line_color="#dc2626",
-                decreasing_fillcolor="#ef4444",
+                increasing_line_color="#15803d",
+                increasing_fillcolor="rgba(34, 197, 94, 0.65)",
+                decreasing_line_color="#b91c1c",
+                decreasing_fillcolor="rgba(239, 68, 68, 0.65)",
             )
         )
 
@@ -274,26 +279,67 @@ def main() -> None:
             fig.add_hline(
                 y=ptf_value,
                 line_dash="dash",
-                line_width=2,
-                line_color="#f59e0b",
-                annotation_text=f"PTF ({contract_hour:02d}:00): {ptf_value:.2f} TL/MWh",
+                line_width=2.2,
+                line_color="#d97706",
+                annotation_text=f"PTF ({contract_hour:02d}:00): {ptf_value:,.2f}",
                 annotation_position="top right",
-                annotation_font_color="#fbbf24",
+                annotation_bgcolor="rgba(254, 243, 199, 0.92)",
+                annotation_bordercolor="#d97706",
+                annotation_font_color="#92400e",
             )
 
         updated_at = datetime.now(TZ_IST).strftime("%Y-%m-%d %H:%M TRT")
         fig.update_layout(
-            template="plotly_dark",
-            paper_bgcolor="#0f172a",
-            plot_bgcolor="#0b1220",
-            title=f"{selected_contract} · PTF Referansı: {ptf_slot} · Güncelleme: {updated_at}",
-            xaxis_title=f"Mum Sırası (Her Mum ≈ {int(lot_size)} Lot)",
-            yaxis_title="Fiyat (TL/MWh)",
-            xaxis_rangeslider_visible=False,
+            template="plotly_white",
+            paper_bgcolor="#ffffff",
+            plot_bgcolor="#f8fafc",
+            font=dict(color="#0f172a"),
+            title=dict(
+                text=f"{selected_contract} · PTF Referansı: {ptf_slot} · Güncelleme: {updated_at}",
+                font=dict(color="#0f172a", size=16),
+            ),
+            xaxis=dict(
+                title=f"Mum Sırası (Her Mum ≈ {int(lot_size)} Lot)",
+                showgrid=True,
+                gridcolor="rgba(15, 23, 42, 0.08)",
+                linecolor="#cbd5e1",
+                tickfont=dict(color="#334155"),
+                rangeslider=dict(visible=False),
+            ),
+            yaxis=dict(
+                title="Fiyat (TL/MWh)",
+                showgrid=True,
+                gridcolor="rgba(15, 23, 42, 0.08)",
+                linecolor="#cbd5e1",
+                tickfont=dict(color="#334155"),
+                zeroline=False,
+            ),
             hovermode="x unified",
             height=720,
-            margin=dict(l=60, r=40, t=65, b=50),
+            margin=dict(l=110, r=45, t=65, b=55),
         )
+
+        if ptf_value is not None:
+            y_min = float(candles_df["low"].min())
+            y_max = float(candles_df["high"].max())
+            pad = max((y_max - y_min) * 0.08, 50.0)
+            fig.update_yaxes(range=[min(y_min, ptf_value) - pad, max(y_max, ptf_value) + pad])
+
+            fig.add_annotation(
+                x=0,
+                xref="paper",
+                y=ptf_value,
+                yref="y",
+                text=f"PTF {ptf_value:,.0f}",
+                showarrow=False,
+                xanchor="right",
+                yanchor="middle",
+                xshift=-8,
+                bgcolor="rgba(254, 243, 199, 0.95)",
+                bordercolor="#d97706",
+                borderwidth=1,
+                font=dict(color="#92400e", size=11),
+            )
 
         st.plotly_chart(fig, use_container_width=True)
 
@@ -307,3 +353,4 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+
