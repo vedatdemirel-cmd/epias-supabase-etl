@@ -27,7 +27,7 @@ engine = create_engine(DB_URL, pool_pre_ping=True)
 def get_date_range() -> tuple[datetime, datetime]:
     now_ist = datetime.now(TZ_IST)
     default_start = (now_ist - timedelta(days=3)).strftime("%Y-%m-%d")
-    default_end = (now_ist - timedelta(days=1)).strftime("%Y-%m-%d")
+    default_end = now_ist.strftime("%Y-%m-%d")
 
     raw_start = (os.getenv("START_DATE") or "").strip()
     raw_end = (os.getenv("END_DATE") or "").strip()
