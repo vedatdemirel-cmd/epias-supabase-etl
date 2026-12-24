@@ -139,6 +139,21 @@ def load_hourly_ptf(day_str: str, contract_hour: int) -> tuple[float | None, str
     if row and row["ptf"] is not None:
         return float(row["ptf"]), target_dt
     return None, target_dt
+    
+def parse_hour_value(val, fallback_dt: pd.Timestamp) -> int:
+    if val is None or (isinstance(val, float) and pd.isna(val)):
+        return int(fallback_dt.hour)
+    if isinstance(val, (int, float)):
+        return int(val)
+    s = str(val).strip()
+    if not s:
+        return int(fallback_dt.hour)
+    if s.isdigit():
+        return int(s)
+    m = re.match(r"^(\d{1,2})(?::\d{2})?", s)
+    if m:
+        return int(m.group(1))
+    return int(fallback_dt.hour)
 
 
 def build_volume_candles(trades_df: pd.DataFrame, lot_size: float = 100.0) -> pd.DataFrame:
@@ -150,11 +165,8 @@ def build_volume_candles(trades_df: pd.DataFrame, lot_size: float = 100.0) -> pd
     for cid, grp in df.groupby("candle_id", sort=True):
         start_dt = grp["date"].iloc[0]
         end_dt = grp["date"].iloc[-1]
-        hour_val = (
-            int(grp["hour"].iloc[0])
-            if "hour" in grp.columns and pd.notna(grp["hour"].iloc[0])
-            else int(start_dt.hour)
-        )
+        raw_hour = grp["hour"].iloc[0] if "hour" in grp.columns else None
+        hour_val = parse_hour_value(raw_hour, start_dt)
         rows.append(
             {
                 "candle_id": cid,
