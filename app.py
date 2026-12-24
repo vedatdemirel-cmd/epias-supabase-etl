@@ -362,7 +362,7 @@ def main() -> None:
             plot_bgcolor="#f8fafc",
             font=dict(color="#0f172a"),
             title=dict(
-                text=f"{selected_contract} · PTF Referansı: {ptf_slot} · Güncelleme: {updated_at}",
+                text=f"{selected_contract} · PTF Referansı: {ptf_slot}",
                 font=dict(color="#0f172a", size=16),
             ),
             xaxis=dict(
